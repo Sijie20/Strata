@@ -63,7 +63,9 @@ jobs:
           if not exist build-jit\strata.exe exit /b 1
           echo jit> build-kind.txt
           :staged
-          dir build-lnl\strata.exe build-jit\strata.exe 2>nul
+          dir build-lnl\strata.exe 2>nul
+          dir build-jit\strata.exe 2>nul
+          exit /b 0
 
       - name: Stage exe and runtime DLLs
         shell: pwsh
