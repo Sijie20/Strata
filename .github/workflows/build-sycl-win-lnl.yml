@@ -34,23 +34,30 @@ jobs:
           conda run -n strata cmake --version
           conda run -n strata ninja --version
 
-      - name: Configure and build (AOT lnl, fallback JIT)
+      - name: Configure and build (AOT lnl when ocloc exists, else SPIR-V JIT)
         shell: cmd
         run: |
-          set "PATH=%CONDA_PREFIX%\Library\bin;%CONDA_PREFIX%\bin;%PATH%"
+          set "ENVP=C:\Miniconda\envs\strata"
+          if not exist "%ENVP%\Library\bin\icx.exe" set "ENVP=%CONDA_PREFIX%"
+          set "PATH=%ENVP%\Library\bin;%ENVP%\bin;%ENVP%\Scripts;%PATH%"
+          echo ENVP=%ENVP%
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
           echo VS: %VSDIR%
           call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
           icx --version
-          where ocloc
-          cmake -G Ninja -S engine/sycl -B build-lnl -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icx -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF -DSTRATA_SYCL_AOT=lnl
+          set "CC=%ENVP%\Library\bin\icx.exe"
+          set "CXX=%ENVP%\Library\bin\icx.exe"
+          where ocloc >nul 2>&1
+          if errorlevel 1 goto jit
+          echo ocloc found, trying AOT lnl
+          cmake -G Ninja -S engine/sycl -B build-lnl -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="%CC%" -DCMAKE_CXX_COMPILER="%CXX%" -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF -DSTRATA_SYCL_AOT=lnl
           if errorlevel 1 goto jit
           cmake --build build-lnl --target strata -- -j 4
           if exist build-lnl\strata.exe ( echo aot-lnl> build-kind.txt & goto staged )
           :jit
-          echo AOT lnl failed, falling back to SPIR-V JIT
+          echo building SPIR-V JIT
           rmdir /s /q build-lnl 2>nul
-          cmake -G Ninja -S engine/sycl -B build-jit -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icx -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF
+          cmake -G Ninja -S engine/sycl -B build-jit -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="%CC%" -DCMAKE_CXX_COMPILER="%CXX%" -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF
           if errorlevel 1 exit /b 1
           cmake --build build-jit --target strata -- -j 4
           if not exist build-jit\strata.exe exit /b 1
