@@ -50,14 +50,14 @@ jobs:
           where ocloc >nul 2>&1
           if errorlevel 1 goto jit
           echo ocloc found, trying AOT lnl
-          cmake -G Ninja -S engine/sycl -B build-lnl -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="%CC%" -DCMAKE_CXX_COMPILER="%CXX%" -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF -DSTRATA_SYCL_AOT=lnl
+          cmake -G Ninja -S engine/sycl -B build-lnl -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="%CC%" -DCMAKE_CXX_COMPILER="%CXX%" -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF -DSTRATA_GEOMETRY=q4_lite -DSTRATA_SYCL_AOT=lnl
           if errorlevel 1 goto jit
           cmake --build build-lnl --target strata -- -j 4
           if exist build-lnl\strata.exe ( echo aot-lnl> build-kind.txt & goto staged )
           :jit
           echo building SPIR-V JIT
           rmdir /s /q build-lnl 2>nul
-          cmake -G Ninja -S engine/sycl -B build-jit -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="%CC%" -DCMAKE_CXX_COMPILER="%CXX%" -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF
+          cmake -G Ninja -S engine/sycl -B build-jit -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="%CC%" -DCMAKE_CXX_COMPILER="%CXX%" -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF -DSTRATA_GEOMETRY=q4_lite
           if errorlevel 1 exit /b 1
           cmake --build build-jit --target strata -- -j 4
           if not exist build-jit\strata.exe exit /b 1
