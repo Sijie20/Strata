@@ -29,67 +29,51 @@ jobs:
         shell: pwsh
         run: |
           conda install -y -n strata -c conda-forge dpcpp_win-64=2026.2.0 cmake ninja
-          $env:CONDA_PREFIX_1 = $env:CONDA_PREFIX
           conda run -n strata where.exe icx.exe
           conda run -n strata where.exe ocloc.exe
-          Write-Host "--- conda env ---"
-          conda env list
-
-      - name: MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Show toolchain
-        shell: pwsh
-        run: |
-          $env:PATH = "$env:CONDA_PREFIX\Library\bin;$env:CONDA_PREFIX\bin;$env:PATH"
-          icx --version
-          (Get-Command ocloc -ErrorAction SilentlyContinue) | Select-Object Source
-          cmake --version | Select-Object -First 1
-          ninja --version
+          conda run -n strata cmake --version
+          conda run -n strata ninja --version
 
       - name: Configure and build (AOT lnl, fallback JIT)
-        shell: pwsh
+        shell: cmd
         run: |
-          $env:PATH = "$env:CONDA_PREFIX\Library\bin;$env:CONDA_PREFIX\bin;$env:PATH"
-          $common = @(
-            "-G","Ninja",
-            "-S","engine/sycl",
-            "-DCMAKE_BUILD_TYPE=Release",
-            "-DCMAKE_C_COMPILER=icx",
-            "-DCMAKE_CXX_COMPILER=icx",
-            "-DSTRATA_SYCL_PARITY=OFF",
-            "-DSTRATA_KEEP_SYMBOLS=OFF"
-          )
-          # 1) AOT for Lunar Lake
-          cmake @common -B build-lnl -DSTRATA_SYCL_AOT=lnl
-          if ($LASTEXITCODE -eq 0) {
-            cmake --build build-lnl --target strata -- -j 4
-          }
-          if (Test-Path build-lnl/strata.exe) {
-            Write-Host "AOT lnl build OK"
-            "aot-lnl" | Out-File -Encoding ascii build-kind.txt
-          } else {
-            Write-Host "AOT lnl failed, falling back to SPIR-V JIT"
-            Remove-Item -Recurse -Force build-lnl -ErrorAction SilentlyContinue
-            cmake @common -B build-jit -DSTRATA_SYCL_AOT=
-            if ($LASTEXITCODE -ne 0) { throw "configure failed" }
-            cmake --build build-jit --target strata -- -j 4
-            if (-not (Test-Path build-jit/strata.exe)) { throw "no strata.exe" }
-            "jit" | Out-File -Encoding ascii build-kind.txt
-          }
+          set "PATH=%CONDA_PREFIX%\Library\bin;%CONDA_PREFIX%\bin;%PATH%"
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+          echo VS: %VSDIR%
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
+          icx --version
+          where ocloc
+          cmake -G Ninja -S engine/sycl -B build-lnl -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icx -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF -DSTRATA_SYCL_AOT=lnl
+          if errorlevel 1 goto jit
+          cmake --build build-lnl --target strata -- -j 4
+          if exist build-lnl\strata.exe ( echo aot-lnl> build-kind.txt & goto staged )
+          :jit
+          echo AOT lnl failed, falling back to SPIR-V JIT
+          rmdir /s /q build-lnl 2>nul
+          cmake -G Ninja -S engine/sycl -B build-jit -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icx -DSTRATA_SYCL_PARITY=OFF -DSTRATA_KEEP_SYMBOLS=OFF
+          if errorlevel 1 exit /b 1
+          cmake --build build-jit --target strata -- -j 4
+          if not exist build-jit\strata.exe exit /b 1
+          echo jit> build-kind.txt
+          :staged
+          dir build-lnl\strata.exe build-jit\strata.exe 2>nul
 
       - name: Stage exe and runtime DLLs
         shell: pwsh
         run: |
           $src = if (Test-Path build-lnl/strata.exe) { "build-lnl" } else { "build-jit" }
+          Write-Host "built from $src"
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item "$src/strata.exe" out/
           if (Test-Path "$src/strata.pdb") { Copy-Item "$src/strata.pdb" out/ }
+          if (Test-Path "build-kind.txt") { Copy-Item build-kind.txt out/ }
           $env:PATH = "$env:CONDA_PREFIX\Library\bin;$env:CONDA_PREFIX\bin;$env:PATH"
-          # resolve every direct import that is not a system DLL from the conda env
-          $deps = & dumpbin /DEPENDENTS out/strata.exe | Select-String -Pattern '^\s+([A-Za-z0-9_.-]+\.dll)\s*$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          $dumpbin = (Get-ChildItem "$env:VSDIR\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like '*Hostx64\x64*' } | Select-Object -First 1).FullName
+          if (-not $dumpbin) {
+            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+            $dumpbin = (Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -like '*Hostx64\x64*' } | Select-Object -First 1).FullName
+          }
+          $deps = & $dumpbin /DEPENDENTS out/strata.exe | Select-String -Pattern '^\s+([A-Za-z0-9_.-]+\.dll)\s*$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
           $system = @('kernel32.dll','user32.dll','advapi32.dll','ole32.dll','oleaut32.dll','shell32.dll','gdi32.dll','ws2_32.dll','dbghelp.dll','version.dll','psapi.dll','bcrypt.dll','ntdll.dll','crypt32.dll','winmm.dll','imm32.dll','setupapi.dll','shlwapi.dll','userenv.dll','powrprof.dll','pdh.dll','mswsock.dll','iphlpapi.dll','dnsapi.dll','secur32.dll','comdlg32.dll','comctl32.dll','rpcrt4.dll','mpr.dll','netapi32.dll','wtsapi32.dll','cfgmgr32.dll','dxgi.dll','d3d11.dll','d3d12.dll','opengl32.dll','msvcrt.dll','ucrtbase.dll')
           foreach ($d in $deps) {
             if ($system -contains $d.ToLower()) { continue }
@@ -97,7 +81,6 @@ jobs:
             if ($found) { Copy-Item $found.FullName out/ -Force; Write-Host "copied $d" }
             else { Write-Host "MISSING $d" }
           }
-          Copy-Item build-kind.txt out/ -ErrorAction SilentlyContinue
           Get-ChildItem out | Select-Object Name,Length
 
       - name: Smoke test (--help)
