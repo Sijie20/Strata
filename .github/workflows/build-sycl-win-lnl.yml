@@ -7,8 +7,6 @@ name: build-sycl-win-lnl
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 jobs:
   build:
